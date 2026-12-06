@@ -1,23 +1,19 @@
-/* sw.js — 离线缓存：装到主屏后断网也能打开
+/* sw.js — 离线缓存 + 版本绕行
  *
- * 更新策略（2026-12-06 修正）：
- *   ① 缓存名带版本号，发新版就换名 → activate 时旧缓存全删
- *   ② 首页一律「网络优先」，且不做预缓存（避免 install 时把旧页面存进去）
- *   ③ 其他资源缓存优先，但仅限同源
- *
- * 为什么改：
- *   之前 install 时用 addAll 把 index.html 预缓存了，结果新 SW 装上后，
- *   缓存里还是旧页面，手机一直显示老版本。
+ * 为什么这么写（2026-12-06，踩过坑）：
+ *   鸿蒙/华为浏览器的 Service Worker 缓存不认 skipWaiting / caches.delete，
+ *   换了几版都还在返回旧页面（社区确认是鸿蒙特有问题，iOS/安卓正常）。
+ *   对应办法：版本号放进网址（?v=YYYYMMDD-HHMM），换版=换网址=拿不到旧缓存。
+ *   所以这里缓存时要把「带 ?v= 的网址」也存下来，断网才能打开。
  *
  * 注意：不要把口令之类的东西写在这里——sw.js 谁都能下载。
  */
 'use strict';
 
-/* ★ 版本号：每次发新版改这里（和 index.html 的生成时间保持一致即可） */
-const VERSION = '20261206-0113';
+const VERSION = '20261206-0124';
 const CACHE = 'ai-notes-' + VERSION;
 
-/* 只预缓存这几个不常变的；index.html 不预缓存 */
+/* 只预缓存不常变的；index.html 不预缓存（避免 install 时存进旧页面） */
 const CORE = ['./manifest.webmanifest'];
 
 self.addEventListener('install', e => {
@@ -52,15 +48,18 @@ self.addEventListener('fetch', e => {
     || url.pathname.endsWith('index.html');
 
   if (isDoc) {
-    // 页面：网络优先；断网才回落缓存。加 no-cache 让中间层也别给旧版
+    /* 页面：网络优先。
+     * 缓存键用「去掉 ?v= 的原始网址」，这样不同版本共用一份离线副本，
+     * 断网时也能打开（内容可能不是最新，但总比打不开强）。 */
+    const key = new Request(url.origin + url.pathname, { mode: 'navigate' });
     e.respondWith(
-      fetch(req, { cache: 'no-cache' })
+      fetch(req, { cache: 'no-store' })
         .then(res => {
           const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
+          caches.open(CACHE).then(c => c.put(key, copy)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match(req).then(r => r || caches.match('./index.html')))
+        .catch(() => caches.match(key).then(r => r || caches.match('./index.html')))
     );
     return;
   }
