@@ -10,8 +10,8 @@
  */
 'use strict';
 
-const VERSION = '20261206-0124';
-const CACHE = 'ai-notes-' + VERSION;
+const VERSION = '20261206-0139-kb';
+const CACHE = 'ai-notes-kb-' + VERSION;
 
 /* 只预缓存不常变的；index.html 不预缓存（避免 install 时存进旧页面） */
 const CORE = ['./manifest.webmanifest'];
