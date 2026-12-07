@@ -10,7 +10,7 @@
  */
 'use strict';
 
-const VERSION = '20261207-1314';
+const VERSION = '20261207-1323';
 const CACHE = 'ai-notes-' + VERSION;
 
 /* 只预缓存不常变的；index.html 不预缓存（避免 install 时存进旧页面） */
@@ -51,7 +51,9 @@ self.addEventListener('fetch', e => {
     /* 页面：网络优先。
      * 缓存键用「去掉 ?v= 的原始网址」，这样不同版本共用一份离线副本，
      * 断网时也能打开（内容可能不是最新，但总比打不开强）。 */
-    const key = new Request(url.origin + url.pathname, { mode: 'navigate' });
+    /* 缓存键：只用 URL 字符串构造，不能传 mode:'navigate'
+       （浏览器禁止程序构造 navigate 模式的 Request，会抛 TypeError） */
+    const key = new Request(url.origin + url.pathname);
     e.respondWith(
       fetch(req, { cache: 'no-store' })
         .then(res => {
