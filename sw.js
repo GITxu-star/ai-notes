@@ -1,77 +1,47 @@
-/* sw.js — 离线缓存 + 版本绕行
+/* ============================================================
+ *  sw.js — 2026-12-07 自毁版：让所有旧 Service Worker 立即下线
  *
- * 为什么这么写（2026-12-06，踩过坑）：
- *   鸿蒙/华为浏览器的 Service Worker 缓存不认 skipWaiting / caches.delete，
- *   换了几版都还在返回旧页面（社区确认是鸿蒙特有问题，iOS/安卓正常）。
- *   对应办法：版本号放进网址（?v=YYYYMMDD-HHMM），换版=换网址=拿不到旧缓存。
- *   所以这里缓存时要把「带 ?v= 的网址」也存下来，断网才能打开。
+ *  为什么这样做：
+ *    旧 SW 在浏览器里拦截请求并报错（Failed to convert value to 'Response'），
+ *    导致页面加载失败。而旧 SW 自己不会主动更新。
  *
- * 注意：不要把口令之类的东西写在这里——sw.js 谁都能下载。
- */
-'use strict';
+ *  办法：
+ *    新版 SW 一被安装，立刻 unregister 自己、删掉所有缓存，
+ *    然后刷新所有受控页面。执行完后浏览器就没有 SW 了，页面直接走网络。
+ *
+ *  以后要恢复离线能力，把 unregister 换成正常缓存逻辑。
+ * ============================================================ */
 
-const VERSION = '20261207-1323';
-const CACHE = 'ai-notes-' + VERSION;
+const VERSION = '20261207-1404';   /* 构建时会自动替换成当前时间 */
 
-/* 只预缓存不常变的；index.html 不预缓存（避免 install 时存进旧页面） */
-const CORE = ['./manifest.webmanifest'];
-
-self.addEventListener('install', e => {
-  e.waitUntil(
-    caches.open(CACHE)
-      .then(c => c.addAll(CORE).catch(() => {}))
-      .then(() => self.skipWaiting())
-  );
+self.addEventListener('install', function (e) {
+  /* 立刻跳过等待，马上成为 active */
+  self.skipWaiting();
 });
 
-self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys()
-      .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+self.addEventListener('activate', function (e) {
+  e.waitUntil((async function () {
+    try {
+      /* ① 删掉所有缓存 */
+      const keys = await caches.keys();
+      await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+
+      /* ② 注销自己 */
+      await self.registration.unregister();
+
+      /* ③ 刷新所有受控页面，让它们重新走网络 */
+      const clients = await self.clients.matchAll({ type: 'window' });
+      clients.forEach(function (c) {
+        try { c.navigate(c.url); } catch (err) {}
+      });
+    } catch (err) {
+      /* 任何一步失败都不影响页面 */
+    }
+  })());
 });
 
-/* 页面点「更新」时发来的指令：立刻跳过等待，接管页面 */
-self.addEventListener('message', e => {
-  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
-});
-
-self.addEventListener('fetch', e => {
-  const req = e.request;
-  if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== location.origin) return;   // 外部请求（如 AI 接口）不走缓存
-
-  const isDoc = req.mode === 'navigate'
-    || url.pathname.endsWith('/')
-    || url.pathname.endsWith('index.html');
-
-  if (isDoc) {
-    /* 页面：网络优先。
-     * 缓存键用「去掉 ?v= 的原始网址」，这样不同版本共用一份离线副本，
-     * 断网时也能打开（内容可能不是最新，但总比打不开强）。 */
-    /* 缓存键：只用 URL 字符串构造，不能传 mode:'navigate'
-       （浏览器禁止程序构造 navigate 模式的 Request，会抛 TypeError） */
-    const key = new Request(url.origin + url.pathname);
-    e.respondWith(
-      fetch(req, { cache: 'no-store' })
-        .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(key, copy)).catch(() => {});
-          return res;
-        })
-        .catch(() => caches.match(key).then(r => r || caches.match('./index.html')))
-    );
-    return;
-  }
-
-  // 静态资源：缓存优先
-  e.respondWith(
-    caches.match(req).then(r => r || fetch(req).then(res => {
-      const copy = res.clone();
-      caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
-      return res;
-    }))
-  );
+/* fetch 事件：不做任何拦截，直接放行
+   （不写 respondWith 就不会接管请求） */
+self.addEventListener('fetch', function (e) {
+  /* 什么都不做 = 浏览器按默认方式请求 */
 });
